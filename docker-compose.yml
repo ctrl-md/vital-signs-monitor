@@ -1,0 +1,57 @@
+# Local development:   docker compose up -d            (only the database)
+# Whole app:           docker compose --profile app up -d --build
+# Settings come from a .env file next to this one (see .env.example).
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: vitalwatch-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vitalwatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vitalwatch}
+      POSTGRES_DB: vitalwatch
+    ports:
+      # Only this computer can reach the database. Never publish it to the internet.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vitalwatch -d vitalwatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    container_name: vitalwatch-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://vitalwatch:${POSTGRES_PASSWORD:-vitalwatch}@db:5432/vitalwatch?sslmode=disable
+      # Empty = the server refuses to start and says why. Set it in .env
+      JWT_SECRET: ${JWT_SECRET:-}
+      FRONTEND_URL: ${PUBLIC_FRONTEND_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${PUBLIC_FRONTEND_URL:-http://localhost:3000}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+    ports:
+      - "8080:8080"
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      args:
+        # Baked into the browser code. The browser calls the API directly.
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+    container_name: vitalwatch-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
